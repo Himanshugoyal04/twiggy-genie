@@ -23,7 +23,27 @@ curl -X POST http://localhost:8000/api/eval/token \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-Pass the returned token as the bearer token in MCP Inspector or a compatible client. Point it at `http://localhost:8001/mcp` for the official SDK v2 server. `tools/list` exposes search/menu, cart add/view/edit/remove/replace, preview/place, track/cancel order, and cancel preview. Tool inputs and structured outputs use typed schemas. Every call is scoped to the authenticated user.
+Pass the returned token as the bearer token in MCP Inspector or a compatible client. Point it at `http://localhost:8001/mcp` for the official SDK v2 server. `tools/list` exposes search/menu, cart add/view/edit/remove/replace, preview/place, track/cancel order, cancel preview, and order history. Tool inputs and structured outputs use typed schemas. Every call is scoped to the authenticated user.
+
+### MCP Inspector smoke check (PowerShell)
+
+Run the API and official MCP server in two terminals:
+
+```powershell
+python -m uvicorn app:app --reload --host 127.0.0.1 --port 8000
+python mcp_server.py
+```
+
+In a third terminal, create a token and run the official MCP Python client smoke check:
+
+```powershell
+$profile = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json
+$env:TWIGGY_TEST_TOKEN = (Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/eval/token' -Method Post -ContentType 'application/json' -Body $profile).token
+python scripts/mcp_smoke.py
+Remove-Item Env:\TWIGGY_TEST_TOKEN
+```
+
+The smoke check connects through Streamable HTTP, lists tools, and calls `view_cart`. For the visual Inspector, start `npx -y @modelcontextprotocol/inspector`, enter `http://127.0.0.1:8001/mcp`, choose Streamable HTTP, and add an `Authorization` header with value `Bearer <token>`. Call `view_cart` to confirm the connection.
 
 ## Commerce and safety
 
@@ -47,7 +67,9 @@ Open `http://localhost:8000/` for the separate login/create-account page. Creati
 - `add all three`: adds the listed choices only if the combined cart stays within the stated budget; otherwise asks to raise the limit or choose fewer.
 - `no thanks`: cancels pending previews and keeps the cart.
 - `mera latest order track karo`: tracks the most recent order owned by this user.
+- `what's my usual from <restaurant>?`: recalls the most ordered safe dish from completed/placed past order items, then adds it and shows a preview.
 - `mujhe aur order dena hai`: asks what dish/cuisine to add instead of duplicating the previous item.
+- After an order is placed in the browser, Genie opens an authenticated SSE order-status stream and adds each simulator transition to the chat until delivery.
 
 ## Tests and evaluation
 
@@ -55,7 +77,7 @@ Run the regression suite with `python -m unittest discover -s tests -v`. It cove
 
 Run `python evals/run_evals.py` to send the first 30 supplied intent prompts through Genie and check the response, resulting cart safety, confirmation behavior, latency, tool calls, and cost. It uses Genie’s local deterministic planner and makes no provider calls, so it does not measure a hosted LLM’s natural-language quality.
 
-Latest local result: 30/30 task checks passed (1.000), 0 constraint violations, 2.00 average tool calls, 3.76 seconds total, estimated cost $0. The evaluator checks the listed expectations and the resulting cart; it is a reproducible local result, not a claim about hidden tests or hosted-model performance.
+Latest local result: 30/30 task checks passed (1.000), 0 constraint violations, 2.00 average tool calls, 5.10 seconds total, estimated cost $0. The evaluator checks the listed expectations and the resulting cart; it is a reproducible local result, not a claim about hidden tests or hosted-model performance.
 
 ## Deployment
 

@@ -99,6 +99,11 @@ async def track_order(ctx:Context,order_id:str)->OrderResult:
     return OrderResult.model_validate(await invoke(ctx,'track_order',{'order_id':order_id}))
 
 @mcp.tool()
+async def order_history(ctx:Context)->list[dict]:
+    """Review this authenticated user's past order items to recall their usual choices."""
+    return await invoke(ctx,'order_history',{})
+
+@mcp.tool()
 async def cancel_order(ctx:Context,order_id:str)->CancelResult:
     """Cancel an order before preparation starts."""
     return CancelResult.model_validate(await invoke(ctx,'cancel_order',{'order_id':order_id}))

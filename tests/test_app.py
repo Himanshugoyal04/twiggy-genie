@@ -238,6 +238,40 @@ class TwiggyTests(unittest.TestCase):
         self.assertIn('currently',result['reply'])
         self.assertEqual([x['tool'] for x in result['tool_trace']],['track_order'])
 
+    def place_one(self,token,dish_id='D2114'):
+        self.assertEqual(self.tool(token,'add_to_cart',{'dish_id':dish_id}).status_code,200)
+        preview=self.tool(token,'preview_order',{}).json()
+        return self.tool(token,'place_order',{'confirmation_id':preview['confirmation_id']}).json()
+
+    def test_order_history_remembers_usual_and_genie_previews_it(self):
+        token=self.token(); first=self.place_one(token); self.place_one(token)
+        history=self.tool(token,'order_history',{}).json()
+        self.assertGreaterEqual(len(history),2)
+        self.assertEqual(history[0]['dish'],'Mysore Masala Dosa (Regular)')
+        restaurant=history[0]['restaurant']
+        result=self.client.post('/api/genie/chat',headers=self.headers(token),json={'messages':[{'role':'user','content':f"what's my usual from {restaurant}?"}]}).json()
+        self.assertIn('Your usual is Mysore Masala Dosa',result['reply'])
+        self.assertEqual([x['tool'] for x in result['tool_trace']],['order_history','add_to_cart','preview_order'])
+        self.assertEqual(self.tool(token,'view_cart',{}).json()['total'],272)
+
+    def test_order_status_sse_pushes_each_simulated_transition(self):
+        token=self.token(); order=self.place_one(token)
+        old_stage=os.environ.get('TWIGGY_ORDER_STAGE_SECONDS'); old_poll=os.environ.get('TWIGGY_ORDER_POLL_SECONDS')
+        os.environ['TWIGGY_ORDER_STAGE_SECONDS']='0.12'; os.environ['TWIGGY_ORDER_POLL_SECONDS']='0.02'
+        try:
+            response=self.client.get(f"/api/orders/{order['order_id']}/stream",headers=self.headers(token))
+        finally:
+            if old_stage is None: os.environ.pop('TWIGGY_ORDER_STAGE_SECONDS',None)
+            else: os.environ['TWIGGY_ORDER_STAGE_SECONDS']=old_stage
+            if old_poll is None: os.environ.pop('TWIGGY_ORDER_POLL_SECONDS',None)
+            else: os.environ['TWIGGY_ORDER_POLL_SECONDS']=old_poll
+        self.assertEqual(response.status_code,200)
+        self.assertIn('text/event-stream',response.headers['content-type'])
+        for stage in ('PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'):
+            self.assertIn(stage,response.text)
+        foreign=self.token()
+        self.assertEqual(self.client.get(f"/api/orders/{order['order_id']}/stream",headers=self.headers(foreign)).status_code,404)
+
     def test_vague_second_order_asks_before_mutating(self):
         t=self.token(); h=self.headers(t); before=self.tool(t,'view_cart',{}).json()['total']
         result=self.client.post('/api/genie/chat',headers=h,json={'messages':[{'role':'user','content':'mujhe aur order dena h'}]}).json()

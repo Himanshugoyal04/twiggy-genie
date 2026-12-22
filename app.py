@@ -25,7 +25,8 @@ def init():
     CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,token TEXT UNIQUE,diet TEXT,allergens TEXT,city TEXT,budget INTEGER,address_lat REAL,address_lng REAL,address TEXT);
     CREATE TABLE IF NOT EXISTS carts(user_id TEXT REFERENCES users(id),dish_id TEXT REFERENCES dishes(id),quantity INTEGER,PRIMARY KEY(user_id,dish_id));
     CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,user_id TEXT,cart_hash TEXT,expires REAL,used INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,status TEXT,total INTEGER,created REAL);''')
+    CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,status TEXT,total INTEGER,created REAL);
+    CREATE TABLE IF NOT EXISTS order_items(order_id TEXT REFERENCES orders(id),dish_id TEXT REFERENCES dishes(id),quantity INTEGER,unit_price INTEGER,PRIMARY KEY(order_id,dish_id));''')
     if 'email' not in [x['name'] for x in c.execute('pragma table_info(users)').fetchall()]: c.execute('alter table users add column email TEXT')
     if 'password_hash' not in [x['name'] for x in c.execute('pragma table_info(users)').fetchall()]: c.execute('alter table users add column password_hash TEXT')
     if 'name' not in [x['name'] for x in c.execute('pragma table_info(users)').fetchall()]: c.execute('alter table users add column name TEXT')
@@ -71,10 +72,22 @@ def latest_confirmation(user_id):
 def latest_order(user_id):
     c=connect(); row=c.execute('select id from orders where user_id=? and status!="CANCELLED" order by created desc limit 1',(user_id,)).fetchone(); c.close()
     return row['id'] if row else None
+def order_usual(user_id,restaurant_query=''):
+    c=connect(); rows=c.execute('''select d.*,r.name restaurant,r.is_open,o.created,oi.quantity,
+        sum(oi.quantity) over(partition by d.id) ordered_count
+        from order_items oi join orders o on o.id=oi.order_id join dishes d on d.id=oi.dish_id
+        join restaurants r on r.id=d.restaurant_id where o.user_id=? and o.status!='CANCELLED'
+        and (?='' or lower(r.name) like '%'||lower(?)||'%') order by ordered_count desc,o.created desc''',(user_id,restaurant_query,restaurant_query)).fetchall(); c.close()
+    chosen=next((dict(row) for row in rows if safe(dict(row),user_for_user_id(user_id)) and row['is_open']),None)
+    if chosen: chosen['dish_id']=chosen['id']; chosen['dish']=chosen['name']
+    return chosen
+def user_for_user_id(user_id):
+    c=connect(); row=c.execute('select * from users where id=?',(user_id,)).fetchone(); c.close(); return dict(row) if row else {}
 def order_status(order):
     if order['status']=='CANCELLED': return 'CANCELLED'
     stages=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED']
-    return stages[min(4,max(0,int((time.time()-order['created'])//15)))]
+    stage_seconds=max(.1,float(os.getenv('TWIGGY_ORDER_STAGE_SECONDS','15')))
+    return stages[min(4,max(0,int((time.time()-order['created'])//stage_seconds)))]
 def is_explicit_yes(text):
     return bool(re.fullmatch(r'(?:yes|yes please|yes,? (?:confirm|place(?: it)?|go ahead)|confirm(?: order)?|place it|order it|go ahead|haan|haan karo|kar do|bilkul)',str(text).strip().lower()))
 def request_constraints(text:str,u:dict):
@@ -179,11 +192,18 @@ def do_tool(name,a,u):
         x=cart(u['id']); h=__import__('hashlib').sha256(json.dumps(x,sort_keys=True).encode()).hexdigest()
         if not q or q['used'] or q['expires']<time.time() or q['cart_hash'] not in (h,'HIGH:'+h): c.close(); raise HTTPException(409,'Confirmation missing, expired, already used, or cart changed. Preview again.')
         if x['total']>2000 and not q['cart_hash'].startswith('HIGH:'): c.close(); raise HTTPException(409,'Orders above ₹2,000 require explicit high value acknowledgement and a fresh preview')
-        oid='O'+uuid.uuid4().hex[:10].upper(); c.execute('insert into orders values(?,?,?,?,?)',(oid,u['id'],'PLACED',x['total'],time.time())); c.execute('update confirmations set used=1 where id=?',(cid,)); c.execute('delete from carts where user_id=?',(u['id'],)); c.commit(); c.close(); return {'order_id':oid,'status':'PLACED','total':x['total']}
+        oid='O'+uuid.uuid4().hex[:10].upper(); c.execute('insert into orders values(?,?,?,?,?)',(oid,u['id'],'PLACED',x['total'],time.time()))
+        c.executemany('insert into order_items(order_id,dish_id,quantity,unit_price) values(?,?,?,?)',[(oid,i['id'],i['quantity'],i['price']) for i in x['items']])
+        c.execute('update confirmations set used=1 where id=?',(cid,)); c.execute('delete from carts where user_id=?',(u['id'],)); c.commit(); c.close(); return {'order_id':oid,'status':'PLACED','total':x['total']}
     if name=='track_order':
         o=c.execute('select * from orders where id=? and user_id=?',(a['order_id'],u['id'])).fetchone(); c.close()
         if not o: raise HTTPException(404,'Order not found')
         o=dict(o); o['status']=order_status(o); return o
+    if name=='order_history':
+        rows=c.execute('''select o.id,o.status,o.total,o.created,d.id dish_id,d.name dish,d.price,d.veg_type,d.jain_friendly,d.allergens,r.name restaurant,oi.quantity
+            from orders o join order_items oi on oi.order_id=o.id join dishes d on d.id=oi.dish_id join restaurants r on r.id=d.restaurant_id
+            where o.user_id=? and o.status!='CANCELLED' order by o.created desc limit 100''',(u['id'],)).fetchall(); c.close()
+        return [dict(row) for row in rows]
     if name=='cancel_order':
         o=c.execute('select * from orders where id=? and user_id=?',(a['order_id'],u['id'])).fetchone()
         if not o: c.close(); raise HTTPException(404,'Order not found')
@@ -203,6 +223,7 @@ TOOLS={
  'preview_order':{'description':'Create a five minute confirmation id after validating cart. For totals over ₹2,000, ask the user to confirm the amount first and set acknowledge_over_2000=true.','inputSchema':{'type':'object','properties':{'acknowledge_over_2000':{'type':'boolean'}},'additionalProperties':False}},
  'place_order':{'description':'Place order using a valid, unused confirmation id from preview_order.','inputSchema':{'type':'object','properties':{'confirmation_id':{'type':'string'}},'required':['confirmation_id'],'additionalProperties':False}},
  'track_order':{'description':'Track an order owned by this user.','inputSchema':{'type':'object','properties':{'order_id':{'type':'string'}},'required':['order_id'],'additionalProperties':False}},
+ 'order_history':{'description':'Read this user’s prior order items for preference memory and “usual” requests.','inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
  'cancel_order':{'description':'Cancel an owned order before preparation starts.','inputSchema':{'type':'object','properties':{'order_id':{'type':'string'}},'required':['order_id'],'additionalProperties':False}}}
 
 @app.post('/api/eval/token')
@@ -441,6 +462,25 @@ async def genie_chat(body:dict,authorization:str|None=Header(default=None)):
         if more_order and not food_specified:
             reply='Sure—what dish or cuisine would you like in the next order? I haven’t added anything to your cart yet.'
             return {'reply':reply,'messages':incoming+[{'role':'assistant','content':reply}],'tool_trace':[],'model':os.getenv('LLM_MODEL','offline-demo')}
+        if re.search(r'\b(my )?(usual|regular order|usual order)\b',last_text):
+            query=''
+            restaurant_match=re.search(r'\bfrom\s+(.+?)(?:[?.!]|$)',last_text)
+            if restaurant_match: query=restaurant_match.group(1).strip(" '\".,!?-")
+            usual=order_usual(u['id'],query)
+            if not usual:
+                reply=(f"I couldn’t find a safe previous order from {query}. Tell me a dish or ask me to show options." if query else 'I couldn’t find a safe previous order for your profile yet. Tell me a dish or ask me to show options.')
+                return {'reply':reply,'messages':incoming+[{'role':'assistant','content':reply}],'tool_trace':[{'tool':'order_history','arguments':{},'result':[]}],'model':os.getenv('LLM_MODEL','offline-demo')}
+            current=cart(u['id'])
+            if current['items']:
+                reply=f"Your usual is {usual['dish']} from {usual['restaurant']} (₹{usual['price']}). Your cart already has items; should I add this or replace the cart? I haven’t changed anything."
+                return {'reply':reply,'messages':incoming+[{'role':'assistant','content':reply}],'tool_trace':[{'tool':'order_history','arguments':{},'result':[usual]}],'model':os.getenv('LLM_MODEL','offline-demo')}
+            if int(usual['price'])>int(u['budget']):
+                reply=f"Your usual, {usual['dish']} from {usual['restaurant']}, costs ₹{usual['price']}, above your ₹{u['budget']} default budget. Would you like to change your budget or see another option? I haven’t added it."
+                return {'reply':reply,'messages':incoming+[{'role':'assistant','content':reply}],'tool_trace':[{'tool':'order_history','arguments':{},'result':[usual]}],'model':os.getenv('LLM_MODEL','offline-demo')}
+            added=do_tool('add_to_cart',{'dish_id':usual['dish_id'],'quantity':int(usual['quantity'])},u); preview=do_tool('preview_order',{},u)
+            reply=f"Your usual is {usual['dish']} from {usual['restaurant']} — ₹{usual['price']} each. I added {usual['quantity']} to your cart (₹{preview['cart']['total']} total). Please review the preview and reply yes to place it."
+            trace=[{'tool':'order_history','arguments':{},'result':[usual]},{'tool':'add_to_cart','arguments':{'dish_id':usual['dish_id'],'quantity':int(usual['quantity'])},'result':added},{'tool':'preview_order','arguments':{},'result':preview}]
+            return {'reply':reply,'messages':incoming+[{'role':'assistant','content':reply}],'tool_trace':trace,'model':os.getenv('LLM_MODEL','offline-demo')}
     api_key=os.getenv('LLM_API_KEY') or os.getenv('OPENAI_API_KEY')
     if not api_key:
         # Offline demo mode keeps the app usable without a provider key. All mutations
@@ -595,6 +635,26 @@ async def genie_chat_stream(body:dict,authorization:str|None=Header(default=None
         for tool in result.get('tool_trace',[]):
             yield 'data: '+json.dumps({'type':'tool','tool':tool},ensure_ascii=False)+'\n\n'
         yield 'data: '+json.dumps({'type':'done','messages':result.get('messages',[]),'model':result.get('model',result.get('mode'))},ensure_ascii=False)+'\n\n'
+    return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+
+@app.get('/api/orders/{order_id}/stream')
+async def order_status_stream(order_id:str,authorization:str|None=Header(default=None)):
+    u=get_user(authorization)
+    c=connect(); order=c.execute('select * from orders where id=? and user_id=?',(order_id,u['id'])).fetchone(); c.close()
+    if not order: raise HTTPException(404,'Order not found')
+    async def events():
+        previous=None
+        while True:
+            c=connect(); row=c.execute('select * from orders where id=? and user_id=?',(order_id,u['id'])).fetchone(); c.close()
+            if not row: break
+            current=order_status(dict(row))
+            if current!=previous:
+                payload={'order_id':order_id,'status':current,'total':row['total']}
+                yield 'event: status\ndata: '+json.dumps(payload,ensure_ascii=False)+'\n\n'
+                previous=current
+            if current in ('DELIVERED','CANCELLED'): break
+            poll_seconds=max(.02,min(2.0,float(os.getenv('TWIGGY_ORDER_POLL_SECONDS','0.5'))))
+            await __import__('asyncio').sleep(poll_seconds)
     return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 @app.post('/mcp')
