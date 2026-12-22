@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to Twiggy Genie</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:linear-gradient(140deg,#f8f7f3,#edf5ee);color:#19251e;font:15px Inter,system-ui,sans-serif;display:grid;place-items:center;padding:24px}.wrap{width:min(100%,900px)}.brand{font-size:28px;font-weight:800;color:#145c3d}.tag{color:#738078;margin:4px 0 22px}.card{background:#fff;border:1px solid #e5e9e3;border-radius:22px;padding:clamp(20px,4vw,38px);box-shadow:0 16px 48px #173c1610}.grid{display:grid;grid-template-columns:1.1fr .9fr;gap:28px}.tabs{display:flex;gap:8px;border-bottom:1px solid #e6eae4;margin-bottom:20px}.tabs button{background:none;border:0;padding:11px 14px;color:#68776e;cursor:pointer;font:inherit}.tabs button.active{color:#145c3d;border-bottom:3px solid #17633f;font-weight:700}label{display:block;color:#47544b;font-size:13px;margin:12px 0 5px}input,select{width:100%;font:inherit;padding:12px;border:1px solid #dce1da;border-radius:11px;background:white;color:inherit}input:focus,select:focus{outline:2px solid #acd4b6;border-color:#17633f}.fields{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.primary,.secondary{width:100%;margin-top:16px;border:0;border-radius:11px;padding:13px;font:inherit;font-weight:700;cursor:pointer}.primary{background:#17633f;color:white}.secondary{background:#eff5ef;color:#145c3d}.side{border-radius:16px;background:#f3f7f3;padding:22px}.side h2{margin-top:0}.side p{line-height:1.55;color:#58675d}.note{font-size:13px;color:#6c776f;background:#eaf2eb;padding:12px;border-radius:10px}.error{min-height:20px;color:#a32b22;margin-top:12px;font-size:14px}.hidden{display:none!important}@media(max-width:680px){.grid{grid-template-columns:1fr}.side{order:2}.fields{grid-template-columns:1fr 1fr}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand">✳ Genie</div>
+    <div class="tag">Your food, thoughtfully found.</div>
+    <section class="card grid">
+      <div>
+        <div class="tabs" role="tablist" aria-label="Account access">
+          <button id="loginTab" class="active" type="button" role="tab" aria-selected="true">Log in</button>
+          <button id="signupTab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+        <form id="accountForm">
+          <label for="email">Email</label><input id="email" type="email" autocomplete="email" required>
+          <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="10" required>
+          <div id="profileFields" class="hidden">
+            <div class="fields">
+              <div><label for="city">City</label><input id="city" value="Bengaluru" required></div>
+              <div><label for="diet">Diet</label><select id="diet"><option value="veg">Vegetarian</option><option value="nonveg">Non-vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option></select></div>
+              <div><label for="budget">Default budget (₹)</label><input id="budget" type="number" min="1" value="500"></div>
+              <div><label for="allergens">Allergens</label><input id="allergens" placeholder="e.g. peanut, egg"></div>
+            </div>
+            <label for="address">Delivery address</label><input id="address" autocomplete="street-address" required>
+            <div class="fields"><div><label for="lat">Latitude (optional)</label><input id="lat" type="number" step="any"></div><div><label for="lng">Longitude (optional)</label><input id="lng" type="number" step="any"></div></div>
+          </div>
+          <button id="submitAccount" class="primary" type="submit">Log in</button>
+        </form>
+        <div id="error" class="error" role="alert"></div>
+      </div>
+      <aside class="side">
+        <h2>Try Genie first</h2>
+        <p>Open the chat with a fresh test profile. No email or password needed.</p>
+        <div class="note"><b>Test profile limits</b><br>This is not a registered account. It has no password recovery or saved sign-in. Use it for a demo; create an account if you want to log in again later.</div>
+        <div class="fields">
+          <div><label for="demoCity">City</label><input id="demoCity" value="Bengaluru"></div>
+          <div><label for="demoDiet">Diet</label><select id="demoDiet"><option value="veg">Vegetarian</option><option value="nonveg">Non-vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option></select></div>
+        </div>
+        <label for="demoAllergens">Allergens</label><input id="demoAllergens" placeholder="e.g. peanut, egg">
+        <label for="demoBudget">Budget (₹)</label><input id="demoBudget" type="number" min="1" value="500">
+        <button id="demoButton" class="secondary" type="button">Use test profile</button>
+      </aside>
+    </section>
+  </main>
+  <script>
+    let mode='login';
+    const $=id=>document.getElementById(id);
+    function setMode(next){mode=next;const signup=mode==='signup';$('loginTab').classList.toggle('active',!signup);$('signupTab').classList.toggle('active',signup);$('loginTab').setAttribute('aria-selected',String(!signup));$('signupTab').setAttribute('aria-selected',String(signup));$('profileFields').classList.toggle('hidden',!signup);$('submitAccount').textContent=signup?'Create account':'Log in';$('password').autocomplete=signup?'new-password':'current-password';$('address').required=signup}
+    async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.detail||'Could not continue');sessionStorage.setItem('twiggy_token',data.token);location.assign('/genie')}
+    $('loginTab').addEventListener('click',()=>setMode('login'));$('signupTab').addEventListener('click',()=>setMode('signup'));
+    $('accountForm').addEventListener('submit',async e=>{e.preventDefault();$('error').textContent='';const body={email:$('email').value.trim(),password:$('password').value};if(mode==='signup'){const coords={};if($('lat').value)coords.lat=Number($('lat').value);if($('lng').value)coords.lng=Number($('lng').value);Object.assign(body,{diet:$('diet').value,city:$('city').value.trim(),budget:Number($('budget').value)||500,allergens:$('allergens').value.split(',').map(x=>x.trim()).filter(Boolean),address:$('address').value.trim()},coords)}try{await post(mode==='signup'?'/api/auth/signup':'/api/auth/login',body)}catch(err){$('error').textContent=err.message}});
+    $('demoButton').addEventListener('click',async()=>{const body={city:$('demoCity').value.trim(),diet:$('demoDiet').value,budget:Number($('demoBudget').value)||500,allergens:$('demoAllergens').value.split(',').map(x=>x.trim()).filter(Boolean)};try{await post('/api/eval/token',body)}catch(err){$('error').textContent=err.message}});
+  </script>
+</body>
+</html>

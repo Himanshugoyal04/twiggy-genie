@@ -76,10 +76,20 @@ class TwiggyTests(unittest.TestCase):
         self.assertEqual(called['result']['structuredContent']['total'],0)
 
     def test_homepage_has_valid_sse_parser_and_profile_button_binding(self):
-        html=self.client.get('/').text
+        html=self.client.get('/genie').text
         self.assertIn(r"buffer.split('\n\n')",html)
         self.assertIn(r"block.split('\n')",html)
-        self.assertIn("document.querySelectorAll('.auth .row button')",html)
+        auth=self.client.get('/').text
+        self.assertIn("$('demoButton').addEventListener('click'",auth)
+
+    def test_auth_and_genie_are_separate_pages(self):
+        auth=self.client.get('/').text; genie=self.client.get('/genie').text
+        self.assertIn('Create account',auth)
+        self.assertIn('Use test profile',auth)
+        self.assertIn('Test profile limits',auth)
+        self.assertNotIn('id="chat"',auth)
+        self.assertIn('id="chat"',genie)
+        self.assertIn("location.replace('/')",genie)
 
     def test_diet_and_allergen_are_checked_on_write(self):
         veg=self.token('veg')

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Genie · Twiggy</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f8f7f3;color:#19251e;font:15px Inter,system-ui,sans-serif}.shell{max-width:1120px;margin:auto;padding:26px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:26px;font-weight:800;color:#145c3d}.tag,.muted{color:#738078;font-size:13px}.top button{border:0;background:#eaf2eb;color:#145c3d;padding:10px 14px;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}.grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px}.panel{background:white;border:1px solid #e8e9e4;border-radius:18px;padding:20px;box-shadow:0 8px 28px #1c362509}.profile{padding:10px 12px;background:#f3f7f3;border-radius:10px;color:#536359;font-size:13px;margin-bottom:12px}.chat{height:62vh;overflow:auto}.msg{max-width:85%;padding:12px 15px;border-radius:14px;margin:10px 0;white-space:pre-wrap;line-height:1.5}.bot{background:#f0f6f1}.you{background:#165e3e;color:white;margin-left:auto}.composer{display:flex;gap:8px;margin-top:12px}.composer input{min-width:0;flex:1;font:inherit;border:1px solid #dce1da;border-radius:12px;padding:12px}.composer button{background:#17633f;color:white;border:0;border-radius:12px;padding:12px 17px;font:inherit;font-weight:700;cursor:pointer}.composer button:disabled{opacity:.55;cursor:wait}.cartitem{padding:10px 0;border-bottom:1px solid #eee}.trace{font-size:12px;color:#426750;border-left:2px solid #8bc49a;padding:5px 10px;margin:5px 0;overflow-wrap:anywhere}.status{min-height:20px;color:#6d796f;font-size:13px}.hint{color:#68766d;font-size:13px;line-height:1.5}@media(max-width:760px){.grid{grid-template-columns:1fr}.chat{height:48vh}.shell{padding:14px}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="top"><div><div class="brand">✳ Genie</div><div class="tag">Your food, thoughtfully found.</div></div><div><span id="userLabel" class="muted">Loading profile…</span> <button id="logout" type="button">Log out</button></div></header>
+    <div class="grid">
+      <section class="panel">
+        <div id="profile" class="profile"></div>
+        <div id="chat" class="chat"><div class="msg bot">Hi, I’m Genie. Tell me what you’re craving and I’ll check it against your diet and allergies. I’ll show a cart preview before ordering.</div></div>
+        <div id="status" class="status" aria-live="polite"></div>
+        <div class="composer"><input id="text" placeholder="Try: spicy dosa under ₹300, no peanuts"><button id="send" type="button">Send</button></div>
+      </section>
+      <aside class="panel"><h3>Your cart</h3><div id="cart" class="muted">Your cart is empty.</div><h3>Tool activity</h3><div id="trace"></div><p class="hint">Genie previews the cart first and waits for your confirmation before placing an order.</p></aside>
+    </div>
+  </main>
+  <script>
+    const token=sessionStorage.getItem('twiggy_token');let messages=[];const $=id=>document.getElementById(id);
+    if(!token)location.replace('/');
+    function say(text,who='bot'){const el=document.createElement('div');el.className='msg '+who;el.textContent=text;$('chat').append(el);el.scrollIntoView({block:'nearest'});return el}
+    function showCart(cart){$('cart').innerHTML=cart?.items?.length?cart.items.map(i=>`<div class="cartitem"><b>${i.name}</b><div class="muted">${i.quantity} × ₹${i.price}</div></div>`).join('')+`<p><b>Total ₹${cart.total}</b></p>`:'Your cart is empty.'}
+    async function refresh(){const r=await fetch('/api/tools/view_cart',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+token},body:'{}'});if(r.status===401){sessionStorage.removeItem('twiggy_token');location.replace('/');return}const data=await r.json();showCart(data)}
+    async function loadProfile(){const r=await fetch('/api/profile',{headers:{Authorization:'Bearer '+token}});if(!r.ok){sessionStorage.removeItem('twiggy_token');location.replace('/');return}const p=await r.json();$('userLabel').textContent=p.email||'Test profile';$('profile').textContent=`${p.city} · ${p.diet} · Budget ₹${p.budget}${p.allergens?.length?' · Allergens: '+p.allergens.join(', '):''}`;await refresh()}
+    async function send(){const input=$('text'),text=input.value.trim();if(!text||$('send').disabled)return;input.value='';say(text,'you');messages.push({role:'user',content:text});const bubble=say('');$('send').disabled=true;$('status').textContent='Genie is checking…';try{const r=await fetch('/api/genie/chat/stream',{method:'POST',headers:{'content-type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({messages})});if(!r.ok){const err=await r.json();throw Error(err.detail||'Genie request failed')}const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='',nextMessages=messages;while(true){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});const blocks=buffer.split('\n\n');buffer=blocks.pop();for(const block of blocks){const line=block.split('\n').find(x=>x.startsWith('data: '));if(!line)continue;const event=JSON.parse(line.slice(6));if(event.type==='delta'){bubble.textContent+=event.text;$('status').textContent=''}else if(event.type==='tool'){const t=event.tool;$('trace').prepend(Object.assign(document.createElement('div'),{className:'trace',textContent:'↳ '+t.tool.replaceAll('_',' ')}));if(t.tool==='preview_order')showCart(t.result?.cart);if(t.tool==='place_order')await refresh()}else if(event.type==='done')nextMessages=event.messages||messages}}messages=nextMessages;if(!bubble.textContent)bubble.remove();$('status').textContent=''}catch(err){bubble.remove();messages.pop();say(err.message);$('status').textContent=''}finally{$('send').disabled=false}}
+    $('send').addEventListener('click',send);$('text').addEventListener('keydown',e=>{if(e.key==='Enter')send()});$('logout').addEventListener('click',()=>{sessionStorage.removeItem('twiggy_token');location.replace('/')});loadProfile();
+  </script>
+</body>
+</html>
