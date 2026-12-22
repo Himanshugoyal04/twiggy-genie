@@ -55,7 +55,7 @@ Run the regression suite with `python -m unittest discover -s tests -v`. It cove
 
 Run `python evals/run_evals.py` to send the first 30 supplied intent prompts through Genie and check the response, resulting cart safety, confirmation behavior, latency, tool calls, and cost. It uses Genie’s local deterministic planner and makes no provider calls, so it does not measure a hosted LLM’s natural-language quality.
 
-Latest local result: 30/30 task checks passed (1.000), 0 constraint violations, 2.00 average tool calls, 3.61 seconds total, estimated cost $0. The evaluator checks the listed expectations and the resulting cart; it is a reproducible local result, not a claim about hidden tests or hosted-model performance.
+Latest local result: 30/30 task checks passed (1.000), 0 constraint violations, 2.00 average tool calls, 3.76 seconds total, estimated cost $0. The evaluator checks the listed expectations and the resulting cart; it is a reproducible local result, not a claim about hidden tests or hosted-model performance.
 
 ## Deployment
 

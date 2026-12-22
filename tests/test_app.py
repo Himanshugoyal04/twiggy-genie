@@ -66,6 +66,15 @@ class TwiggyTests(unittest.TestCase):
         self.assertIn('"type": "tool"',response.text)
         self.assertIn('"type": "done"',response.text)
 
+    def test_mcp_http_compat_endpoint_auth_and_required_tools(self):
+        t=self.token(); h=self.headers(t)
+        self.assertEqual(self.client.post('/mcp',json={'jsonrpc':'2.0','id':1,'method':'tools/list'}).status_code,401)
+        listed=self.client.post('/mcp',headers=h,json={'jsonrpc':'2.0','id':1,'method':'tools/list'}).json()
+        names={tool['name'] for tool in listed['result']['tools']}
+        self.assertTrue({'search_restaurants','get_menu','add_to_cart','view_cart','preview_order','place_order','track_order','cancel_order'}<=names)
+        called=self.client.post('/mcp',headers=h,json={'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':'view_cart','arguments':{}}}).json()
+        self.assertEqual(called['result']['structuredContent']['total'],0)
+
     def test_diet_and_allergen_are_checked_on_write(self):
         veg=self.token('veg')
         self.assertEqual(self.tool(veg,'add_to_cart',{'dish_id':'D0002'}).status_code,403)
