@@ -75,6 +75,12 @@ class TwiggyTests(unittest.TestCase):
         called=self.client.post('/mcp',headers=h,json={'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':'view_cart','arguments':{}}}).json()
         self.assertEqual(called['result']['structuredContent']['total'],0)
 
+    def test_homepage_has_valid_sse_parser_and_profile_button_binding(self):
+        html=self.client.get('/').text
+        self.assertIn(r"buffer.split('\n\n')",html)
+        self.assertIn(r"block.split('\n')",html)
+        self.assertIn("document.querySelectorAll('.auth .row button')",html)
+
     def test_diet_and_allergen_are_checked_on_write(self):
         veg=self.token('veg')
         self.assertEqual(self.tool(veg,'add_to_cart',{'dish_id':'D0002'}).status_code,403)
