@@ -57,6 +57,25 @@ class TwiggyTests(unittest.TestCase):
         self.assertEqual(logged.status_code,200)
         self.assertEqual(logged.json()['token'],token)
 
+    def test_signup_only_needs_email_password_and_optional_name(self):
+        created=self.client.post('/api/auth/signup',json={'email':'minimal@example.test','password':'another-strong-password'})
+        self.assertEqual(created.status_code,200,created.text)
+        headers=self.headers(created.json()['token'])
+        profile=self.client.get('/api/profile',headers=headers).json()
+        self.assertEqual((profile['city'],profile['diet'],profile['budget'],profile['allergens']),('Bengaluru','veg',500,[]))
+        self.assertIsNone(profile['name'])
+        named=self.client.post('/api/auth/signup',json={'email':'named@example.test','password':'another-strong-password','name':'Himanshu'})
+        self.assertEqual(named.status_code,200,named.text)
+        named_profile=self.client.get('/api/profile',headers=self.headers(named.json()['token'])).json()
+        self.assertEqual(named_profile['name'],'Himanshu')
+
+    def test_profile_preferences_can_be_updated_after_signup(self):
+        created=self.client.post('/api/auth/signup',json={'email':'prefs@example.test','password':'another-strong-password'})
+        headers=self.headers(created.json()['token'])
+        updated=self.client.patch('/api/profile',headers=headers,json={'city':'Pune','diet':'jain','budget':750,'allergens':['peanut'],'address':'Test address'})
+        self.assertEqual(updated.status_code,200,updated.text)
+        self.assertEqual((updated.json()['city'],updated.json()['diet'],updated.json()['budget'],updated.json()['allergens'],updated.json()['address']),('Pune','jain',750,['peanut'],'Test address'))
+
     def test_genie_sse_delivers_reply_and_tool_events(self):
         t=self.token(); h=self.headers(t)
         response=self.client.post('/api/genie/chat/stream',headers=h,json={'messages':[{'role':'user','content':'spicy dosa under 300, no peanuts, within 30 min'}]})
@@ -90,6 +109,14 @@ class TwiggyTests(unittest.TestCase):
         self.assertNotIn('id="chat"',auth)
         self.assertIn('id="chat"',genie)
         self.assertIn("location.replace('/')",genie)
+
+    def test_signup_form_only_asks_account_details_and_genie_has_preferences(self):
+        auth=self.client.get('/').text; genie=self.client.get('/genie').text
+        self.assertIn('Name (optional)',auth)
+        self.assertNotIn('for="city"',auth)
+        self.assertNotIn('for="diet"',auth)
+        self.assertIn('Profile &amp; food preferences',genie)
+        self.assertIn("fetch('/api/profile'",genie)
 
     def test_diet_and_allergen_are_checked_on_write(self):
         veg=self.token('veg')

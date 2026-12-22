@@ -28,6 +28,7 @@ def init():
     CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT,status TEXT,total INTEGER,created REAL);''')
     if 'email' not in [x['name'] for x in c.execute('pragma table_info(users)').fetchall()]: c.execute('alter table users add column email TEXT')
     if 'password_hash' not in [x['name'] for x in c.execute('pragma table_info(users)').fetchall()]: c.execute('alter table users add column password_hash TEXT')
+    if 'name' not in [x['name'] for x in c.execute('pragma table_info(users)').fetchall()]: c.execute('alter table users add column name TEXT')
     if c.execute('select count(*) from restaurants').fetchone()[0]==0:
         rs=json.loads((DATA/'restaurants.json').read_text(encoding='utf-8')); ds=json.loads((DATA/'dishes.json').read_text(encoding='utf-8'))
         c.executemany('INSERT INTO restaurants VALUES(?,?,?,?,?,?,?,?,?,?,?)',[(x['id'],x['name'],x['city'],x['cuisine'],x['description'],x['lat'],x['lng'],x['rating'],x['open_hours'],int(x['is_open']),x['price_band']) for x in rs])
@@ -48,7 +49,8 @@ def safe(d,u):
     if u['diet']=='eggetarian' and d['veg_type']=='nonveg': return False
     if u['diet']=='jain' and (d['veg_type']!='veg' or not d['jain_friendly']): return False
     blocked={norm(x) for x in json.loads(u['allergens'])}
-    return not ({norm(x) for x in json.loads(d['allergens'])} & blocked)
+    dish_allergens=d['allergens'] if isinstance(d['allergens'],list) else json.loads(d['allergens'])
+    return not ({norm(x) for x in dish_allergens} & blocked)
 def haversine(a,b,c,d):
     rad=math.pi/180; x=(c-a)*rad; y=(d-b)*rad
     h=math.sin(x/2)**2+math.cos(a*rad)*math.cos(c*rad)*math.sin(y/2)**2
@@ -213,9 +215,11 @@ async def eval_token(body:dict):
 @app.post('/api/auth/signup')
 async def signup(body:dict):
     if not body.get('email') or len(body.get('password',''))<10: raise HTTPException(422,'Email and a password of at least 10 characters are required')
+    account_profile={k:body[k] for k in ('diet','city','allergens','budget','address','lat','lng') if k in body}
+    account_profile.setdefault('diet','veg'); account_profile.setdefault('city','Bengaluru'); account_profile.setdefault('allergens',[]); account_profile.setdefault('budget',500); account_profile.setdefault('address','')
     c=connect()
     if c.execute('select 1 from users where email=?',(body['email'].lower(),)).fetchone(): c.close(); raise HTTPException(409,'Email is already registered')
-    c.close(); token_result=await eval_token(body); salt=secrets.token_hex(16); digest=hashlib.pbkdf2_hmac('sha256',body['password'].encode(),salt.encode(),310000).hex(); c=connect(); c.execute('update users set email=?,password_hash=? where token=?',(body['email'].lower(),salt+':'+digest,token_result['token'])); c.commit(); c.close(); return token_result
+    c.close(); token_result=await eval_token(account_profile); salt=secrets.token_hex(16); digest=hashlib.pbkdf2_hmac('sha256',body['password'].encode(),salt.encode(),310000).hex(); c=connect(); c.execute('update users set email=?,password_hash=?,name=? where token=?',(body['email'].lower(),salt+':'+digest,(body.get('name') or '').strip()[:100] or None,token_result['token'])); c.commit(); c.close(); return token_result
 @app.post('/api/auth/login')
 async def login(body:dict):
     c=connect(); r=c.execute('select token,password_hash from users where email=?',(body.get('email','').lower(),)).fetchone(); c.close()
@@ -225,7 +229,25 @@ async def login(body:dict):
     if not good: raise HTTPException(401,'Invalid email or password')
     return {'token':r['token']}
 @app.get('/api/profile')
-async def profile(authorization:str|None=Header(default=None)): return {k:v for k,v in get_user(authorization).items() if k not in ('token','allergens')} | {'allergens':json.loads(get_user(authorization)['allergens'])}
+async def profile(authorization:str|None=Header(default=None)):
+    u=get_user(authorization)
+    return {k:v for k,v in u.items() if k not in ('token','allergens','password_hash')} | {'allergens':json.loads(u['allergens'])}
+@app.patch('/api/profile')
+async def update_profile(body:dict,authorization:str|None=Header(default=None)):
+    u=get_user(authorization); diet=str(body.get('diet',u['diet'])).strip().lower().replace(' ','').replace('-','')
+    if diet=='vegetarian': diet='veg'
+    if diet not in ('veg','jain','eggetarian','nonveg'): raise HTTPException(422,'Choose veg, nonveg, jain, or eggetarian diet')
+    city=str(body.get('city',u['city'])).strip()
+    if not city: raise HTTPException(422,'City is required')
+    budget=int(body.get('budget',u['budget']))
+    if budget<1 or budget>100000: raise HTTPException(422,'Budget must be between ₹1 and ₹100,000')
+    allergens=body.get('allergens',json.loads(u['allergens']))
+    if not isinstance(allergens,list) or any(not isinstance(a,str) for a in allergens): raise HTTPException(422,'Allergens must be a list of names')
+    candidate={**u,'diet':diet,'allergens':json.dumps(allergens)}
+    for item in cart(u['id'])['items']:
+        if not safe(item,candidate): raise HTTPException(409,'Remove cart items that conflict with the updated diet or allergens first')
+    c=connect(); c.execute('update users set diet=?,allergens=?,city=?,budget=?,address=?,address_lat=?,address_lng=? where id=?',(diet,json.dumps(allergens),city,budget,str(body.get('address',u['address']) or '').strip(),body.get('lat',u['address_lat']),body.get('lng',u['address_lng']),u['id'])); c.commit(); c.close()
+    return await profile(authorization)
 @app.get('/api/health')
 async def health():
     c=connect(); out={'restaurants':c.execute('select count(*) from restaurants').fetchone()[0],'dishes':c.execute('select count(*) from dishes').fetchone()[0]}; c.close(); return {'ok':True,**out}

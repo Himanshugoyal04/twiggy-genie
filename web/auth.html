@@ -21,16 +21,7 @@
         <form id="accountForm">
           <label for="email">Email</label><input id="email" type="email" autocomplete="email" required>
           <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="10" required>
-          <div id="profileFields" class="hidden">
-            <div class="fields">
-              <div><label for="city">City</label><input id="city" value="Bengaluru" required></div>
-              <div><label for="diet">Diet</label><select id="diet"><option value="veg">Vegetarian</option><option value="nonveg">Non-vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option></select></div>
-              <div><label for="budget">Default budget (₹)</label><input id="budget" type="number" min="1" value="500"></div>
-              <div><label for="allergens">Allergens</label><input id="allergens" placeholder="e.g. peanut, egg"></div>
-            </div>
-            <label for="address">Delivery address</label><input id="address" autocomplete="street-address" required>
-            <div class="fields"><div><label for="lat">Latitude (optional)</label><input id="lat" type="number" step="any"></div><div><label for="lng">Longitude (optional)</label><input id="lng" type="number" step="any"></div></div>
-          </div>
+          <div id="signupName" class="hidden"><label for="name">Name (optional)</label><input id="name" autocomplete="name"></div>
           <button id="submitAccount" class="primary" type="submit">Log in</button>
         </form>
         <div id="error" class="error" role="alert"></div>
@@ -52,10 +43,10 @@
   <script>
     let mode='login';
     const $=id=>document.getElementById(id);
-    function setMode(next){mode=next;const signup=mode==='signup';$('loginTab').classList.toggle('active',!signup);$('signupTab').classList.toggle('active',signup);$('loginTab').setAttribute('aria-selected',String(!signup));$('signupTab').setAttribute('aria-selected',String(signup));$('profileFields').classList.toggle('hidden',!signup);$('submitAccount').textContent=signup?'Create account':'Log in';$('password').autocomplete=signup?'new-password':'current-password';$('address').required=signup}
+    function setMode(next){mode=next;const signup=mode==='signup';$('loginTab').classList.toggle('active',!signup);$('signupTab').classList.toggle('active',signup);$('loginTab').setAttribute('aria-selected',String(!signup));$('signupTab').setAttribute('aria-selected',String(signup));$('signupName').classList.toggle('hidden',!signup);$('submitAccount').textContent=signup?'Create account':'Log in';$('password').autocomplete=signup?'new-password':'current-password'}
     async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.detail||'Could not continue');sessionStorage.setItem('twiggy_token',data.token);location.assign('/genie')}
     $('loginTab').addEventListener('click',()=>setMode('login'));$('signupTab').addEventListener('click',()=>setMode('signup'));
-    $('accountForm').addEventListener('submit',async e=>{e.preventDefault();$('error').textContent='';const body={email:$('email').value.trim(),password:$('password').value};if(mode==='signup'){const coords={};if($('lat').value)coords.lat=Number($('lat').value);if($('lng').value)coords.lng=Number($('lng').value);Object.assign(body,{diet:$('diet').value,city:$('city').value.trim(),budget:Number($('budget').value)||500,allergens:$('allergens').value.split(',').map(x=>x.trim()).filter(Boolean),address:$('address').value.trim()},coords)}try{await post(mode==='signup'?'/api/auth/signup':'/api/auth/login',body)}catch(err){$('error').textContent=err.message}});
+    $('accountForm').addEventListener('submit',async e=>{e.preventDefault();$('error').textContent='';const body={email:$('email').value.trim(),password:$('password').value};if(mode==='signup'&&$('name').value.trim())body.name=$('name').value.trim();try{await post(mode==='signup'?'/api/auth/signup':'/api/auth/login',body)}catch(err){$('error').textContent=err.message}});
     $('demoButton').addEventListener('click',async()=>{const body={city:$('demoCity').value.trim(),diet:$('demoDiet').value,budget:Number($('demoBudget').value)||500,allergens:$('demoAllergens').value.split(',').map(x=>x.trim()).filter(Boolean)};try{await post('/api/eval/token',body)}catch(err){$('error').textContent=err.message}});
   </script>
 </body>
