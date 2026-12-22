@@ -81,4 +81,11 @@ Latest local result: 30/30 task checks passed (1.000), 0 constraint violations, 
 
 ## Deployment
 
-Set a persistent writable volume for `TWIGGY_DB` and serve the app with `uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000}`. For multi-instance production deployments, migrate the SQLite store to PostgreSQL and use managed secret storage and rate limits.
+Deploy the API and MCP server as two separate Docker web services from this repository:
+
+- **API:** use the Dockerfile's default command. Attach a persistent disk mounted at `/data` and set `TWIGGY_DB=/data/twiggy.db`. The API listens on the platform-provided `PORT`.
+- **MCP:** use `python mcp_server.py` as the start command and set `TWIGGY_API_URL` to the API's public base URL (for example, `https://twiggy-api.onrender.com`). The MCP server listens on the platform-provided `PORT`; its endpoint is `/mcp`.
+- Keep the API and MCP services in the same region when possible. Do not run multiple API instances with SQLite. For multi-instance production deployments, migrate the SQLite store to PostgreSQL.
+- `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL` are optional and are only needed for model-powered Genie responses.
+
+The public `POST /api/eval/token` endpoint creates test users without authentication. Use it only for demos/testing; restrict or disable it before exposing a production service. Store provider secrets in the hosting platform's environment settings, not in the repository.
