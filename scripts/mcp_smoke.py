@@ -21,7 +21,10 @@ async def main():
                 tools=await session.list_tools()
                 names=[tool.name for tool in tools.tools]
                 result=await session.call_tool('view_cart',{})
-                print(json.dumps({'endpoint':url,'tool_count':len(names),'required_tools_present':all(n in names for n in ('search_restaurants','get_menu','add_to_cart','view_cart','preview_order','place_order','track_order','cancel_order')),'view_cart_is_error':result.isError,'view_cart_result':result.structuredContent},indent=2,ensure_ascii=False))
+                report={'endpoint':url,'tool_count':len(names),'required_tools_present':all(n in names for n in ('search_restaurants','get_menu','add_to_cart','view_cart','preview_order','place_order','track_order','cancel_order')),'view_cart_is_error':result.is_error,'view_cart_result':result.structured_content}
+                print(json.dumps(report,indent=2,ensure_ascii=False))
+                if result.is_error or not report['required_tools_present']:
+                    raise SystemExit('MCP smoke check failed; inspect the result above.')
 
 
 if __name__=='__main__':
